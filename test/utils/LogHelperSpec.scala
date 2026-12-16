@@ -19,7 +19,8 @@ package utils
 import models.{ConnectorFailure, FailureReason}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import uk.gov.hmrc.http.{GatewayTimeoutException, HeaderCarrier, RequestId}
+import org.slf4j.MDC
+import uk.gov.hmrc.http.{GatewayTimeoutException, HeaderCarrier, HeaderNames, RequestId}
 
 class LogHelperSpec extends AnyWordSpec with Matchers {
 
@@ -95,6 +96,64 @@ class LogHelperSpec extends AnyWordSpec with Matchers {
 
       LogHelper.failureText(tag, userId, failure, "first line\nsecond line")(noRequestId) shouldBe
         s"$tag first line second line outcome=FAILURE reason=INTERNAL_SERVER_ERROR userId=$userId status=500"
+    }
+  }
+
+  "withMdc" should {
+
+    "populate userId, requestId and correlationId in the MDC while the block runs" in {
+      MDC.clear()
+      val correlationId = "corr-123"
+
+      LogHelper.withMdc(userId, Some(correlationId)) {
+        MDC.get(LogHelper.userIdMdcKey)        shouldBe userId
+        MDC.get(LogHelper.requestIdMdcKey)     shouldBe "govuk-tax-test"
+        MDC.get(LogHelper.correlationIdMdcKey) shouldBe correlationId
+      }(withRequestId)
+    }
+
+    "remove the keys it added once the block completes" in {
+      MDC.clear()
+
+      LogHelper.withMdc(userId, Some("corr-123"))(())(withRequestId)
+
+      Option(MDC.get(LogHelper.userIdMdcKey))        shouldBe None
+      Option(MDC.get(LogHelper.requestIdMdcKey))     shouldBe None
+      Option(MDC.get(LogHelper.correlationIdMdcKey)) shouldBe None
+    }
+
+    "remove the keys it added even when the block throws" in {
+      MDC.clear()
+
+      intercept[RuntimeException] {
+        LogHelper.withMdc(userId, Some("corr-123"))(throw new RuntimeException("boom"))(withRequestId)
+      }
+
+      Option(MDC.get(LogHelper.userIdMdcKey))        shouldBe None
+      Option(MDC.get(LogHelper.correlationIdMdcKey)) shouldBe None
+    }
+
+    "leave a value owned upstream intact and not remove it" in {
+      MDC.clear()
+      MDC.put(HeaderNames.xRequestId, "upstream-request-id")
+
+      LogHelper.withMdc(userId, Some("corr-123")) {
+        MDC.get(LogHelper.requestIdMdcKey) shouldBe "upstream-request-id"
+      }(withRequestId)
+
+      // the upstream requestId is untouched, but keys withMdc added are cleaned up
+      MDC.get(HeaderNames.xRequestId)                shouldBe "upstream-request-id"
+      Option(MDC.get(LogHelper.correlationIdMdcKey)) shouldBe None
+      MDC.clear()
+    }
+
+    "not set a correlationId when none is provided" in {
+      MDC.clear()
+
+      LogHelper.withMdc(userId, None) {
+        Option(MDC.get(LogHelper.correlationIdMdcKey)) shouldBe None
+        MDC.get(LogHelper.userIdMdcKey)                shouldBe userId
+      }(noRequestId)
     }
   }
 
