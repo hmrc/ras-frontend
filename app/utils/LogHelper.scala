@@ -21,6 +21,7 @@ import org.slf4j.MDC
 import uk.gov.hmrc.http.{HeaderCarrier, HeaderNames}
 
 import java.util.UUID
+import scala.util.matching.Regex
 
 object LogHelper {
 
@@ -38,9 +39,34 @@ object LogHelper {
   // header used to propagate the correlation id to downstream (RAS-API) calls
   val correlationIdHeader: String = "CorrelationId"
 
+  // Only UUID-formatted correlation IDs are accepted - others are replaced
+  private val correlationIdFormat: Regex =
+    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$".r
+
+  def isValidCorrelationId(id: String): Boolean = correlationIdFormat.matches(id)
+
+  /** Reuses a valid correlation ID from the HeaderCarrier
+   * Generates a new UUID if none is found or the existing value is invalid
+   */
+  def getOrCreateCorrelationId(implicit hc: HeaderCarrier): String =
+    (hc.otherHeaders ++ hc.extraHeaders)
+      .collectFirst { case (key, value) if key.equalsIgnoreCase(correlationIdHeader) => value }
+      .filter(isValidCorrelationId)
+      .getOrElse(newCorrelationId)
+
+  /** Ensures the HeaderCarrier has a valid correlation ID, adding one to extraHeaders if needed
+   * Returns the original carrier if a valid ID already exists
+   */
+  def ensureCorrelationId(implicit hc: HeaderCarrier): HeaderCarrier =
+    if (
+      (hc.otherHeaders ++ hc.extraHeaders)
+        .exists { case (key, value) => key.equalsIgnoreCase(correlationIdHeader) && isValidCorrelationId(value) }
+    ) hc
+    else hc.withExtraHeaders(correlationIdHeader -> getOrCreateCorrelationId)
+
   def formatRequestId(hc: HeaderCarrier): String = hc.requestId.map(id => s"requestId=${id.value}").getOrElse("")
 
-  /** Runs the block with userId, requestId and correlationId in the MDC so they are included in each log entry.
+  /** Runs the block with userId, requestId and correlationId in the MDC so they are included in each log entry
    * Existing values are kept unchanged, and only values added by this call are removed afterwards
    */
   def withMdc[A](userId: String, correlationId: Option[String])(block: => A)(implicit hc: HeaderCarrier): A = {

@@ -27,7 +27,9 @@ import play.api.libs.ws.JsonBodyWritables.writeableOf_JsValue
 import play.api.libs.ws.WSRequest
 import uk.gov.hmrc.http.*
 import uk.gov.hmrc.http.client.HttpClientV2
-import utils.LogHelper.{correlationIdHeader, failureText, successText, withMdc}
+import utils.LogHelper.{
+  correlationIdHeader, ensureCorrelationId, failureText, getOrCreateCorrelationId, successText, withMdc
+}
 import uk.gov.hmrc.http.HttpReads.Implicits.readRaw
 
 import java.io.InputStream
@@ -50,15 +52,14 @@ class ResidencyStatusAPIConnector @Inject() (
 
   def getResidencyStatus(
     memberDetails: MemberDetails,
-    userId: String,
-    correlationId: String
+    userId: String
   )(implicit hc: HeaderCarrier, ec: ExecutionContext): Future[ResidencyStatus] = {
     val fullUrl       = s"$serviceUrl/$residencyStatusUrl"
-    val headerCarrier = hc.withExtraHeaders(
-      "Accept"            -> s"application/vnd.hmrc.2.0+json",
-      "Content-Type"      -> "application/json",
-      correlationIdHeader -> correlationId
+    val headerCarrier = ensureCorrelationId.withExtraHeaders(
+      "Accept"       -> s"application/vnd.hmrc.2.0+json",
+      "Content-Type" -> "application/json"
     )
+    val correlationId = getOrCreateCorrelationId(headerCarrier)
 
     withMdc(userId, Some(correlationId)) {
       logger.info(s"$getResidencyStatusTag Calling Residency Status api userId=$userId")
@@ -72,14 +73,15 @@ class ResidencyStatusAPIConnector @Inject() (
       .map(response => toResidencyStatus(response, userId, correlationId))
   }
 
-  def getFile(fileName: String, userId: String, correlationId: String)(implicit
+  def getFile(fileName: String, userId: String)(implicit
     hc: HeaderCarrier,
     ec: ExecutionContext
   ): Future[Option[InputStream]] = {
 
     import uk.gov.hmrc.http.client.readStreamHttpResponse
 
-    val tag = "[ResidencyStatusAPIConnector][getFile]"
+    val tag           = "[ResidencyStatusAPIConnector][getFile]"
+    val correlationId = getOrCreateCorrelationId
 
     val requiredHeaders: Seq[(String, String)] =
       hc.headers(HeaderNames.explicitlyIncludedHeaders) :+ (correlationIdHeader -> correlationId)
@@ -116,7 +118,7 @@ class ResidencyStatusAPIConnector @Inject() (
       }
   }
 
-  def deleteFile(fileName: String, userId: String, correlationId: String)(implicit
+  def deleteFile(fileName: String, userId: String)(implicit
     hc: HeaderCarrier,
     ec: ExecutionContext
   ): Future[HttpResponse] = {
@@ -124,7 +126,8 @@ class ResidencyStatusAPIConnector @Inject() (
 
     val tag = "[ResidencyStatusAPIConnector][deleteFile]"
 
-    val headerCarrier = hc.withExtraHeaders(correlationIdHeader -> correlationId)
+    val headerCarrier = ensureCorrelationId
+    val correlationId = getOrCreateCorrelationId(headerCarrier)
 
     http
       .delete(url"$fullURL")(headerCarrier)

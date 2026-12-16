@@ -82,7 +82,7 @@ class RasResidencyCheckerControllerSpec
   }
 
   private def connectorReturns(result: Future[ResidencyStatus]): Unit =
-    when(mockResidencyStatusAPIConnector.getResidencyStatus(any(), any(), any())(any(), any())).thenReturn(result)
+    when(mockResidencyStatusAPIConnector.getResidencyStatus(any(), any())(any(), any())).thenReturn(result)
 
   private def auditedDetail(): Map[String, String] = {
     val captor = ArgumentCaptor.forClass(classOf[DataEvent])
@@ -360,7 +360,7 @@ class RasResidencyCheckerControllerSpec
             Level.WARN -> s"$tag Missing mandatory session data missingFields=name,nino,dateOfBirth userId=$userId"
           )
 
-          verify(mockResidencyStatusAPIConnector, never).getResidencyStatus(any(), any(), any())(any(), any())
+          verify(mockResidencyStatusAPIConnector, never).getResidencyStatus(any(), any())(any(), any())
           verify(mockAuditConnector, never).sendEvent(any())(any(), any())
         }
 

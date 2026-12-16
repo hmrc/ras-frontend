@@ -48,7 +48,8 @@ trait RasResidencyCheckerController extends RasController with AuditService with
     hc: HeaderCarrier,
     ec: ExecutionContext
   ): Future[Result] = {
-    val correlationId = LogHelper.newCorrelationId
+    implicit val hcWithCorrelationId: HeaderCarrier = LogHelper.ensureCorrelationId(hc)
+    val correlationId                               = LogHelper.getOrCreateCorrelationId
 
     if (session.name.hasAValue && session.nino.hasAValue && session.dateOfBirth.hasAValue) {
 
@@ -56,9 +57,9 @@ trait RasResidencyCheckerController extends RasController with AuditService with
       val memberDetails = MemberDetails(session.name, session.nino.nino, session.dateOfBirth.dateOfBirth)
 
       residencyStatusAPIConnector
-        .getResidencyStatus(memberDetails, userId, correlationId)
+        .getResidencyStatus(memberDetails, userId)
         .andThen(_ => timer.stop())
-        .flatMap(rasResponse => handleResidencyStatus(session, memberDetails, rasResponse, userId, correlationId))
+        .flatMap(rasResponse => handleResidencyStatus(session, memberDetails, rasResponse, userId))
         .recover {
           case failure: ConnectorFailure if failure.reason == MATCHING_FAILED =>
             auditLookup(ResidencyAuditData.failure(userId, memberDetails.nino, failure))
@@ -95,9 +96,9 @@ trait RasResidencyCheckerController extends RasController with AuditService with
     session: RasSession,
     memberDetails: MemberDetails,
     rasResponse: ResidencyStatus,
-    userId: String,
-    correlationId: String
+    userId: String
   )(implicit request: Request[AnyContent], hc: HeaderCarrier, ec: ExecutionContext): Future[Result] = {
+    val correlationId     = LogHelper.getOrCreateCorrelationId
     val cyResidencyStatus = extractResidencyStatus(rasResponse.currentYearResidencyStatus)
 
     if (cyResidencyStatus.isEmpty) {

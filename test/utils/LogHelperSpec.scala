@@ -99,6 +99,77 @@ class LogHelperSpec extends AnyWordSpec with Matchers {
     }
   }
 
+  "isValidCorrelationId" should {
+    "accept a UUID" in {
+      LogHelper.isValidCorrelationId("123e4567-e89b-12d3-a456-426614174000") shouldBe true
+    }
+
+    "reject anything that is not a UUID" in {
+      LogHelper.isValidCorrelationId("not-a-uuid") shouldBe false
+      LogHelper.isValidCorrelationId("")           shouldBe false
+    }
+  }
+
+  "getOrCreateCorrelationId" should {
+    val validId = "123e4567-e89b-12d3-a456-426614174000"
+
+    "reuse a valid correlation id already on the HeaderCarrier (extraHeaders)" in {
+      val hc = HeaderCarrier(extraHeaders = Seq(LogHelper.correlationIdHeader -> validId))
+      LogHelper.getOrCreateCorrelationId(hc) shouldBe validId
+    }
+
+    "reuse a valid correlation id already on the HeaderCarrier (otherHeaders)" in {
+      val hc = HeaderCarrier(otherHeaders = Seq(LogHelper.correlationIdHeader -> validId))
+      LogHelper.getOrCreateCorrelationId(hc) shouldBe validId
+    }
+
+    "match the header name case-insensitively" in {
+      val hc = HeaderCarrier(otherHeaders = Seq("correlationid" -> validId))
+      LogHelper.getOrCreateCorrelationId(hc) shouldBe validId
+    }
+
+    "generate a new valid id when the carrier has none" in {
+      LogHelper.getOrCreateCorrelationId(HeaderCarrier()) should fullyMatch regex
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    }
+
+    "generate a new id when the existing one is not in the expected format" in {
+      val hc = HeaderCarrier(otherHeaders = Seq(LogHelper.correlationIdHeader -> "not-a-uuid"))
+      LogHelper.getOrCreateCorrelationId(hc) should not be "not-a-uuid"
+    }
+  }
+
+  "ensureCorrelationId" should {
+    val validId = "123e4567-e89b-12d3-a456-426614174000"
+
+    "add a correlation id to extraHeaders when the carrier has none" in {
+      val result = LogHelper.ensureCorrelationId(HeaderCarrier())
+      result.extraHeaders.count { case (k, _) => k.equalsIgnoreCase(LogHelper.correlationIdHeader) } shouldBe 1
+    }
+
+    "leave an already valid carrier unchanged (no duplicate header)" in {
+      val hc     = HeaderCarrier(extraHeaders = Seq(LogHelper.correlationIdHeader -> validId))
+      val result = LogHelper.ensureCorrelationId(hc)
+
+      result                                                                                         shouldBe hc
+      result.extraHeaders.count { case (k, _) => k.equalsIgnoreCase(LogHelper.correlationIdHeader) } shouldBe 1
+    }
+
+    "not add a duplicate when a valid id is already in otherHeaders" in {
+      val hc     = HeaderCarrier(otherHeaders = Seq(LogHelper.correlationIdHeader -> validId))
+      val result = LogHelper.ensureCorrelationId(hc)
+
+      result shouldBe hc
+    }
+
+    "be idempotent" in {
+      val once  = LogHelper.ensureCorrelationId(HeaderCarrier())
+      val twice = LogHelper.ensureCorrelationId(once)
+
+      twice.extraHeaders.count { case (k, _) => k.equalsIgnoreCase(LogHelper.correlationIdHeader) } shouldBe 1
+    }
+  }
+
   "withMdc" should {
 
     "populate userId, requestId and correlationId in the MDC while the block runs" in {

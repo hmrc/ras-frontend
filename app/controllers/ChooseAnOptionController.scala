@@ -273,10 +273,11 @@ class ChooseAnOptionController @Inject() (
     request: Request[?],
     hc: HeaderCarrier
   ): Future[Result] = {
-    val correlationId = LogHelper.newCorrelationId
+    implicit val hcWithCorrelationId: HeaderCarrier = LogHelper.ensureCorrelationId(hc)
+    val correlationId                               = LogHelper.getOrCreateCorrelationId
 
     resultsFileConnector
-      .getFile(fileName, userId, correlationId)
+      .getFile(fileName, userId)
       .map { response =>
         val dataContent: Source[ByteString, ?] = StreamConverters
           .fromInputStream(() => response.get)
@@ -289,7 +290,7 @@ class ChooseAnOptionController @Inject() (
                     s"[ChooseAnOptionController][getFile] Download complete, deleting results file userId=$userId fileName=$fileName"
                   )
                 }
-                resultsFileConnector.deleteFile(fileName, userId, correlationId)
+                resultsFileConnector.deleteFile(fileName, userId)
 
               case Failure(f) =>
                 auditDownload(

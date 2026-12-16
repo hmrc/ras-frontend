@@ -90,7 +90,7 @@ class ChooseAnOptionControllerSpec extends AnyWordSpec with RasTestHelper with L
       .thenReturn(Future.successful(FileUploadStatus.NoFileSession))
     when(mockAuthConnector.authorise[Enrolments](any(), any())(any(), any())).thenReturn(successfulRetrieval)
     when(mockFilesSessionService.fetchFileSession(any())(any(), any())).thenReturn(Future.successful(Some(fileSession)))
-    when(mockResidencyStatusAPIConnector.getFile(any(), any(), any())(any(), any()))
+    when(mockResidencyStatusAPIConnector.getFile(any(), any())(any(), any()))
       .thenReturn(Future.successful(Some(inputStream)))
   }
 
@@ -209,7 +209,7 @@ class ChooseAnOptionControllerSpec extends AnyWordSpec with RasTestHelper with L
 
       // the audit and the delete happen in watchTermination, once the stream has finished
       eventually {
-        verify(mockResidencyStatusAPIConnector).deleteFile(any(), any(), any())(any(), any())
+        verify(mockResidencyStatusAPIConnector).deleteFile(any(), any())(any(), any())
 
         auditedDetail() shouldBe commonAuditFields ++ Map(
           "successfulDownload" -> "true",
@@ -399,7 +399,7 @@ class ChooseAnOptionControllerSpec extends AnyWordSpec with RasTestHelper with L
 
       when(mockFilesSessionService.fetchFileSession(any())(any(), any()))
         .thenReturn(Future.successful(Some(sessionWithResults)))
-      when(mockResidencyStatusAPIConnector.getFile(any(), any(), any())(any(), any()))
+      when(mockResidencyStatusAPIConnector.getFile(any(), any())(any(), any()))
         .thenReturn(Future.failed(new RuntimeException("download failed")))
 
       withCaptureOfLoggingFrom(controllerLogger) { logs =>
@@ -428,7 +428,7 @@ class ChooseAnOptionControllerSpec extends AnyWordSpec with RasTestHelper with L
 
       when(mockFilesSessionService.fetchFileSession(any())(any(), any()))
         .thenReturn(Future.successful(Some(sessionWithResults)))
-      when(mockResidencyStatusAPIConnector.getFile(any(), any(), any())(any(), any()))
+      when(mockResidencyStatusAPIConnector.getFile(any(), any())(any(), any()))
         .thenReturn(Future.failed(ConnectorFailure(FailureReason.UNEXPECTED_STATUS, Some(404))))
 
       withCaptureOfLoggingFrom(controllerLogger) { logs =>
@@ -460,7 +460,7 @@ class ChooseAnOptionControllerSpec extends AnyWordSpec with RasTestHelper with L
 
       when(mockFilesSessionService.fetchFileSession(any())(any(), any()))
         .thenReturn(Future.successful(Some(sessionWithResults)))
-      when(mockResidencyStatusAPIConnector.getFile(any(), any(), any())(any(), any()))
+      when(mockResidencyStatusAPIConnector.getFile(any(), any())(any(), any()))
         .thenReturn(Future.successful(Some(failingStream)))
 
       val result = TestChooseAnOptionController
@@ -479,7 +479,7 @@ class ChooseAnOptionControllerSpec extends AnyWordSpec with RasTestHelper with L
         )
       }
 
-      verify(mockResidencyStatusAPIConnector, never).deleteFile(any(), any(), any())(any(), any())
+      verify(mockResidencyStatusAPIConnector, never).deleteFile(any(), any())(any(), any())
     }
   }
 
