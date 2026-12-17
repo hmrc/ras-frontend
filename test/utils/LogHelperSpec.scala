@@ -19,7 +19,8 @@ package utils
 import models.{ConnectorFailure, FailureReason}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import uk.gov.hmrc.http.{GatewayTimeoutException, HeaderCarrier, RequestId}
+import org.slf4j.MDC
+import uk.gov.hmrc.http.{GatewayTimeoutException, HeaderCarrier, HeaderNames, RequestId}
 
 class LogHelperSpec extends AnyWordSpec with Matchers {
 
@@ -95,6 +96,135 @@ class LogHelperSpec extends AnyWordSpec with Matchers {
 
       LogHelper.failureText(tag, userId, failure, "first line\nsecond line")(noRequestId) shouldBe
         s"$tag first line second line outcome=FAILURE reason=INTERNAL_SERVER_ERROR userId=$userId status=500"
+    }
+  }
+
+  "isValidCorrelationId" should {
+    "accept a UUID" in {
+      LogHelper.isValidCorrelationId("123e4567-e89b-12d3-a456-426614174000") shouldBe true
+    }
+
+    "reject anything that is not a UUID" in {
+      LogHelper.isValidCorrelationId("not-a-uuid") shouldBe false
+      LogHelper.isValidCorrelationId("")           shouldBe false
+    }
+  }
+
+  "getOrCreateCorrelationId" should {
+    val validId = "123e4567-e89b-12d3-a456-426614174000"
+
+    "reuse a valid correlation id already on the HeaderCarrier (extraHeaders)" in {
+      val hc = HeaderCarrier(extraHeaders = Seq(LogHelper.correlationIdHeader -> validId))
+      LogHelper.getOrCreateCorrelationId(hc) shouldBe validId
+    }
+
+    "reuse a valid correlation id already on the HeaderCarrier (otherHeaders)" in {
+      val hc = HeaderCarrier(otherHeaders = Seq(LogHelper.correlationIdHeader -> validId))
+      LogHelper.getOrCreateCorrelationId(hc) shouldBe validId
+    }
+
+    "match the header name case-insensitively" in {
+      val hc = HeaderCarrier(otherHeaders = Seq("correlationid" -> validId))
+      LogHelper.getOrCreateCorrelationId(hc) shouldBe validId
+    }
+
+    "generate a new valid id when the carrier has none" in {
+      LogHelper.getOrCreateCorrelationId(HeaderCarrier()) should fullyMatch regex
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    }
+
+    "generate a new id when the existing one is not in the expected format" in {
+      val hc = HeaderCarrier(otherHeaders = Seq(LogHelper.correlationIdHeader -> "not-a-uuid"))
+      LogHelper.getOrCreateCorrelationId(hc) should not be "not-a-uuid"
+    }
+  }
+
+  "ensureCorrelationId" should {
+    val validId = "123e4567-e89b-12d3-a456-426614174000"
+
+    "add a correlation id to extraHeaders when the carrier has none" in {
+      val result = LogHelper.ensureCorrelationId(HeaderCarrier())
+      result.extraHeaders.count { case (k, _) => k.equalsIgnoreCase(LogHelper.correlationIdHeader) } shouldBe 1
+    }
+
+    "leave an already valid carrier unchanged (no duplicate header)" in {
+      val hc     = HeaderCarrier(extraHeaders = Seq(LogHelper.correlationIdHeader -> validId))
+      val result = LogHelper.ensureCorrelationId(hc)
+
+      result                                                                                         shouldBe hc
+      result.extraHeaders.count { case (k, _) => k.equalsIgnoreCase(LogHelper.correlationIdHeader) } shouldBe 1
+    }
+
+    "not add a duplicate when a valid id is already in otherHeaders" in {
+      val hc     = HeaderCarrier(otherHeaders = Seq(LogHelper.correlationIdHeader -> validId))
+      val result = LogHelper.ensureCorrelationId(hc)
+
+      result shouldBe hc
+    }
+
+    "be idempotent" in {
+      val once  = LogHelper.ensureCorrelationId(HeaderCarrier())
+      val twice = LogHelper.ensureCorrelationId(once)
+
+      twice.extraHeaders.count { case (k, _) => k.equalsIgnoreCase(LogHelper.correlationIdHeader) } shouldBe 1
+    }
+  }
+
+  "withMdc" should {
+
+    "populate userId, requestId and correlationId in the MDC while the block runs" in {
+      MDC.clear()
+      val correlationId = "corr-123"
+
+      LogHelper.withMdc(userId, Some(correlationId)) {
+        MDC.get(LogHelper.userIdMdcKey)        shouldBe userId
+        MDC.get(LogHelper.requestIdMdcKey)     shouldBe "govuk-tax-test"
+        MDC.get(LogHelper.correlationIdMdcKey) shouldBe correlationId
+      }(withRequestId)
+    }
+
+    "remove the keys it added once the block completes" in {
+      MDC.clear()
+
+      LogHelper.withMdc(userId, Some("corr-123"))(())(withRequestId)
+
+      Option(MDC.get(LogHelper.userIdMdcKey))        shouldBe None
+      Option(MDC.get(LogHelper.requestIdMdcKey))     shouldBe None
+      Option(MDC.get(LogHelper.correlationIdMdcKey)) shouldBe None
+    }
+
+    "remove the keys it added even when the block throws" in {
+      MDC.clear()
+
+      intercept[RuntimeException] {
+        LogHelper.withMdc(userId, Some("corr-123"))(throw new RuntimeException("boom"))(withRequestId)
+      }
+
+      Option(MDC.get(LogHelper.userIdMdcKey))        shouldBe None
+      Option(MDC.get(LogHelper.correlationIdMdcKey)) shouldBe None
+    }
+
+    "leave a value owned upstream intact and not remove it" in {
+      MDC.clear()
+      MDC.put(HeaderNames.xRequestId, "upstream-request-id")
+
+      LogHelper.withMdc(userId, Some("corr-123")) {
+        MDC.get(LogHelper.requestIdMdcKey) shouldBe "upstream-request-id"
+      }(withRequestId)
+
+      // the upstream requestId is untouched, but keys withMdc added are cleaned up
+      MDC.get(HeaderNames.xRequestId)                shouldBe "upstream-request-id"
+      Option(MDC.get(LogHelper.correlationIdMdcKey)) shouldBe None
+      MDC.clear()
+    }
+
+    "not set a correlationId when none is provided" in {
+      MDC.clear()
+
+      LogHelper.withMdc(userId, None) {
+        Option(MDC.get(LogHelper.correlationIdMdcKey)) shouldBe None
+        MDC.get(LogHelper.userIdMdcKey)                shouldBe userId
+      }(noRequestId)
     }
   }
 

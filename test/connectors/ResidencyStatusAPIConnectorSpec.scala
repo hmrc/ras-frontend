@@ -50,6 +50,7 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
   val rasDate: RasDate       = RasDate(Some("1"), Some("2"), Some("1990"))
   val memberDetails          = MemberDetails(memberName, nino, rasDate)
   val fileName               = "testFile.csv"
+  val correlationId          = "123e4567-e89b-12d3-a456-426614174000"
 
   val residencyStatusJson: String =
     """
@@ -89,7 +90,8 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       setupMockPost(FORBIDDEN, "{}", "/residency-status")
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
-        val failure = intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
+        val failure =
+          intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
 
         failure shouldBe ConnectorFailure(FailureReason.MATCHING_FAILED, Some(FORBIDDEN))
 
@@ -104,7 +106,8 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       setupMockPost(BAD_REQUEST, "{}", "/residency-status")
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
-        val failure = intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
+        val failure =
+          intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
 
         failure shouldBe ConnectorFailure(FailureReason.BAD_REQUEST, Some(BAD_REQUEST))
 
@@ -120,7 +123,8 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       setupMockPost(TOO_MANY_REQUESTS, "{}", "/residency-status")
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
-        val failure = intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
+        val failure =
+          intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
 
         failure shouldBe ConnectorFailure(FailureReason.TOO_MANY_REQUESTS, Some(TOO_MANY_REQUESTS))
 
@@ -135,7 +139,8 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       setupMockPost(SERVICE_UNAVAILABLE, "{}", "/residency-status")
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
-        val failure = intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
+        val failure =
+          intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
 
         failure shouldBe ConnectorFailure(FailureReason.SERVICE_UNAVAILABLE, Some(SERVICE_UNAVAILABLE))
 
@@ -150,7 +155,8 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       setupMockPost(INTERNAL_SERVER_ERROR, "{}", "/residency-status")
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
-        val failure = intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
+        val failure =
+          intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
 
         failure shouldBe ConnectorFailure(FailureReason.INTERNAL_SERVER_ERROR, Some(INTERNAL_SERVER_ERROR))
 
@@ -166,7 +172,8 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       setupMockPost(UNAUTHORIZED, "{}", "/residency-status")
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
-        val failure = intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
+        val failure =
+          intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
 
         failure shouldBe ConnectorFailure(FailureReason.UNEXPECTED_STATUS, Some(UNAUTHORIZED))
 
@@ -182,7 +189,8 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       setupMockPost(OK, """{"unexpected": "value"}""", "/residency-status")
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
-        val failure = intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
+        val failure =
+          intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
 
         val parseErrors = "/currentYearResidencyStatus: error.path.missing"
 
@@ -201,7 +209,8 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       setupMockPost(OK, """{"nino": AB123456C}""", "/residency-status")
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
-        val failure = intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
+        val failure =
+          intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)))
 
         failure.copy(cause = None) shouldBe ConnectorFailure(FailureReason.PARSE_ERROR, Some(OK))
 
@@ -230,7 +239,9 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
         )
 
         withCaptureOfLoggingFrom(connectorLogger) { logs =>
-          val failure = intercept[ConnectorFailure](await(timeoutConnector.getResidencyStatus(memberDetails, userId)))
+          val failure = intercept[ConnectorFailure](
+            await(timeoutConnector.getResidencyStatus(memberDetails, userId))
+          )
 
           failure.copy(cause = None)                  shouldBe ConnectorFailure(FailureReason.TIMEOUT)
           failure.cause.map(_.getClass.getSimpleName) shouldBe Some("GatewayTimeoutException")
@@ -252,7 +263,9 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       val unreachableConnector = new ResidencyStatusAPIConnector(httpClient, unreachableConfig, mat)
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
-        val failure = intercept[ConnectorFailure](await(unreachableConnector.getResidencyStatus(memberDetails, userId)))
+        val failure = intercept[ConnectorFailure](
+          await(unreachableConnector.getResidencyStatus(memberDetails, userId))
+        )
 
         failure.copy(cause = None)                  shouldBe ConnectorFailure(FailureReason.CONNECTION_FAILURE)
         failure.cause.map(_.getClass.getSimpleName) shouldBe Some("BadGatewayException")
@@ -362,19 +375,26 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
 
   "request ID propagation" should {
     val requestId       = "govuk-tax-test-request-id"
-    val hcWithRequestId = HeaderCarrier(requestId = Some(RequestId(requestId)))
+    val hcWithRequestId = HeaderCarrier(
+      requestId = Some(RequestId(requestId)),
+      extraHeaders = Seq("CorrelationId" -> correlationId)
+    )
 
     "send X-Request-ID to RAS-API and include it in failure log lines for getResidencyStatus" in {
       setupMockPost(FORBIDDEN, "{}", "/residency-status")
 
       withCaptureOfLoggingFrom(connectorLogger) { logs =>
         val failure =
-          intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)(hcWithRequestId, ec)))
+          intercept[ConnectorFailure](
+            await(connector.getResidencyStatus(memberDetails, userId)(hcWithRequestId, ec))
+          )
 
         failure shouldBe ConnectorFailure(FailureReason.MATCHING_FAILED, Some(FORBIDDEN))
 
         wireMockServer.verify(
-          postRequestedFor(urlEqualTo("/residency-status")).withHeader("X-Request-ID", equalTo(requestId))
+          postRequestedFor(urlEqualTo("/residency-status"))
+            .withHeader("X-Request-ID", equalTo(requestId))
+            .withHeader("CorrelationId", equalTo(correlationId))
         )
 
         logLines(logs) shouldBe List(
@@ -391,7 +411,23 @@ class ResidencyStatusAPIConnectorSpec extends AnyWordSpec with Matchers with Ras
       await(connector.getFile(fileName, userId)(hcWithRequestId, ec)).foreach(_.close())
 
       wireMockServer.verify(
-        getRequestedFor(urlEqualTo(s"/ras-api/file/getFile/$fileName")).withHeader("X-Request-ID", equalTo(requestId))
+        getRequestedFor(urlEqualTo(s"/ras-api/file/getFile/$fileName"))
+          .withHeader("X-Request-ID", equalTo(requestId))
+          .withHeader("CorrelationId", equalTo(correlationId))
+      )
+    }
+
+    "generate and send a new CorrelationId when the HeaderCarrier carries none" in {
+      setupMockPost(FORBIDDEN, "{}", "/residency-status")
+
+      intercept[ConnectorFailure](await(connector.getResidencyStatus(memberDetails, userId)(HeaderCarrier(), ec)))
+
+      wireMockServer.verify(
+        postRequestedFor(urlEqualTo("/residency-status"))
+          .withHeader(
+            "CorrelationId",
+            matching("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+          )
       )
     }
   }

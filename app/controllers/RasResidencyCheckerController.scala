@@ -25,6 +25,8 @@ import play.api.mvc.Results.Redirect
 import play.api.mvc.{AnyContent, Request, Result}
 import services.{AuditService, ResidencyAuditData, SessionCacheService, TaxYearResolver}
 import uk.gov.hmrc.http.HeaderCarrier
+import utils.LogHelper
+import utils.LogHelper.withMdc
 
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -45,7 +47,10 @@ trait RasResidencyCheckerController extends RasController with AuditService with
     request: Request[AnyContent],
     hc: HeaderCarrier,
     ec: ExecutionContext
-  ): Future[Result] =
+  ): Future[Result] = {
+    implicit val hcWithCorrelationId: HeaderCarrier = LogHelper.ensureCorrelationId(hc)
+    val correlationId                               = LogHelper.getOrCreateCorrelationId
+
     if (session.name.hasAValue && session.nino.hasAValue && session.dateOfBirth.hasAValue) {
 
       val timer         = Metrics.responseTimer.time()
@@ -66,7 +71,9 @@ trait RasResidencyCheckerController extends RasController with AuditService with
 
           case e: Throwable =>
             auditLookup(ResidencyAuditData.failure(userId, memberDetails.nino, ConnectorFailure(INTERNAL_SERVER_ERROR)))
-            logger.error(s"$tag Unexpected exception=${e.getClass.getSimpleName} userId=$userId", e)
+            withMdc(userId, Some(correlationId)) {
+              logger.error(s"$tag Unexpected exception=${e.getClass.getSimpleName} userId=$userId", e)
+            }
             Redirect(routes.ErrorController.renderGlobalErrorPage)
         }
 
@@ -77,10 +84,13 @@ trait RasResidencyCheckerController extends RasController with AuditService with
         "dateOfBirth" -> session.dateOfBirth.hasAValue
       ).collect { case (field, false) => field }.mkString(",")
 
-      logger.warn(s"$tag Missing mandatory session data missingFields=$missingFields userId=$userId")
+      withMdc(userId, Some(correlationId)) {
+        logger.warn(s"$tag Missing mandatory session data missingFields=$missingFields userId=$userId")
+      }
 
       sessionService.resetRasSession().map(_ => Redirect(routes.ErrorController.startAtStart))
     }
+  }
 
   private def handleResidencyStatus(
     session: RasSession,
@@ -88,12 +98,15 @@ trait RasResidencyCheckerController extends RasController with AuditService with
     rasResponse: ResidencyStatus,
     userId: String
   )(implicit request: Request[AnyContent], hc: HeaderCarrier, ec: ExecutionContext): Future[Result] = {
+    val correlationId     = LogHelper.getOrCreateCorrelationId
     val cyResidencyStatus = extractResidencyStatus(rasResponse.currentYearResidencyStatus)
 
     if (cyResidencyStatus.isEmpty) {
-      logger.error(
-        s"$tag Unknown residency status returned currentYearResidencyStatus=${rasResponse.currentYearResidencyStatus} userId=$userId"
-      )
+      withMdc(userId, Some(correlationId)) {
+        logger.error(
+          s"$tag Unknown residency status returned currentYearResidencyStatus=${rasResponse.currentYearResidencyStatus} userId=$userId"
+        )
+      }
 
       auditLookup(
         ResidencyAuditData.failure(userId, memberDetails.nino, ConnectorFailure(UNKNOWN_RESIDENCY_STATUS, Some(200)))
@@ -101,7 +114,9 @@ trait RasResidencyCheckerController extends RasController with AuditService with
 
       Future.successful(Redirect(routes.ErrorController.renderGlobalErrorPage))
     } else {
-      logger.info(s"$tag Match found userId=$userId")
+      withMdc(userId, Some(correlationId)) {
+        logger.info(s"$tag Match found userId=$userId")
+      }
 
       val formattedName = session.name.firstName + " " + session.name.lastName
 
@@ -134,10 +149,12 @@ trait RasResidencyCheckerController extends RasController with AuditService with
               .failure(userId, memberDetails.nino, ConnectorFailure(SESSION_CACHE_FAILURE, Some(200)))
           )
 
-          logger.error(
-            s"$tag Residency status could not be cached exception=${e.getClass.getSimpleName} userId=$userId",
-            e
-          )
+          withMdc(userId, Some(correlationId)) {
+            logger.error(
+              s"$tag Residency status could not be cached exception=${e.getClass.getSimpleName} userId=$userId",
+              e
+            )
+          }
 
           Redirect(routes.ErrorController.renderGlobalErrorPage)
         }

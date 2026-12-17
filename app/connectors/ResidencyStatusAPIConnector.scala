@@ -27,7 +27,9 @@ import play.api.libs.ws.JsonBodyWritables.writeableOf_JsValue
 import play.api.libs.ws.WSRequest
 import uk.gov.hmrc.http.*
 import uk.gov.hmrc.http.client.HttpClientV2
-import utils.LogHelper.{failureText, successText}
+import utils.LogHelper.{
+  correlationIdHeader, ensureCorrelationId, failureText, getOrCreateCorrelationId, successText, withMdc
+}
 import uk.gov.hmrc.http.HttpReads.Implicits.readRaw
 
 import java.io.InputStream
@@ -53,19 +55,22 @@ class ResidencyStatusAPIConnector @Inject() (
     userId: String
   )(implicit hc: HeaderCarrier, ec: ExecutionContext): Future[ResidencyStatus] = {
     val fullUrl       = s"$serviceUrl/$residencyStatusUrl"
-    val headerCarrier = hc.withExtraHeaders(
+    val headerCarrier = ensureCorrelationId.withExtraHeaders(
       "Accept"       -> s"application/vnd.hmrc.2.0+json",
       "Content-Type" -> "application/json"
     )
+    val correlationId = getOrCreateCorrelationId(headerCarrier)
 
-    logger.info(s"$getResidencyStatusTag Calling Residency Status api userId=$userId")
+    withMdc(userId, Some(correlationId)) {
+      logger.info(s"$getResidencyStatusTag Calling Residency Status api userId=$userId")
+    }
 
     http
       .post(url"$fullUrl")(headerCarrier)
       .withBody(memberDetails.asCustomerDetailsPayload)
       .execute[HttpResponse]
-      .recover(networkFailure(getResidencyStatusTag, userId))
-      .map(response => toResidencyStatus(response, userId))
+      .recover(networkFailure(getResidencyStatusTag, userId, correlationId))
+      .map(response => toResidencyStatus(response, userId, correlationId))
   }
 
   def getFile(fileName: String, userId: String)(implicit
@@ -75,12 +80,16 @@ class ResidencyStatusAPIConnector @Inject() (
 
     import uk.gov.hmrc.http.client.readStreamHttpResponse
 
-    val tag = "[ResidencyStatusAPIConnector][getFile]"
+    val tag           = "[ResidencyStatusAPIConnector][getFile]"
+    val correlationId = getOrCreateCorrelationId
 
-    val requiredHeaders: Seq[(String, String)] = hc.headers(HeaderNames.explicitlyIncludedHeaders)
+    val requiredHeaders: Seq[(String, String)] =
+      hc.headers(HeaderNames.explicitlyIncludedHeaders) :+ (correlationIdHeader -> correlationId)
     val fullUrl                                = s"$serviceUrl/ras-api/file/getFile/$fileName"
 
-    logger.info(s"$tag Calling RAS-API for results file userId=$userId fileName=$fileName")
+    withMdc(userId, Some(correlationId)) {
+      logger.info(s"$tag Calling RAS-API for results file userId=$userId fileName=$fileName")
+    }
 
     http
       .get(url"$fullUrl")
@@ -89,20 +98,22 @@ class ResidencyStatusAPIConnector @Inject() (
           .foldLeft(_)((request: WSRequest, headers: (String, String)) => request.addHttpHeaders(headers))
       )
       .stream[HttpResponse]
-      .recover(networkFailure(tag, userId))
+      .recover(networkFailure(tag, userId, correlationId))
       .map { response =>
-        response.status match {
-          case 200    =>
-            logger.info(successText(tag, userId, s"status=200 fileName=$fileName"))
-            Some(response.bodyAsSource.runWith(StreamConverters.asInputStream())(using mat))
-          case status =>
+        withMdc(userId, Some(correlationId)) {
+          response.status match {
+            case 200    =>
+              logger.info(successText(tag, userId, s"status=200 fileName=$fileName"))
+              Some(response.bodyAsSource.runWith(StreamConverters.asInputStream())(using mat))
+            case status =>
 
-            // consume the body, as with a streamed response it can keep the underlying connection open until it times out
-            response.bodyAsSource.runWith(Sink.ignore)(using mat)
+              // consume the body, as with a streamed response it can keep the underlying connection open until it times out
+              response.bodyAsSource.runWith(Sink.ignore)(using mat)
 
-            val failure = ConnectorFailure(UNEXPECTED_STATUS, Some(status))
-            logger.error(failureText(tag, userId, failure, s"Results file could not be retrieved fileName=$fileName"))
-            throw failure
+              val failure = ConnectorFailure(UNEXPECTED_STATUS, Some(status))
+              logger.error(failureText(tag, userId, failure, s"Results file could not be retrieved fileName=$fileName"))
+              throw failure
+          }
         }
       }
   }
@@ -115,22 +126,29 @@ class ResidencyStatusAPIConnector @Inject() (
 
     val tag = "[ResidencyStatusAPIConnector][deleteFile]"
 
+    val headerCarrier = ensureCorrelationId
+    val correlationId = getOrCreateCorrelationId(headerCarrier)
+
     http
-      .delete(url"$fullURL")
+      .delete(url"$fullURL")(headerCarrier)
       .execute[HttpResponse]
-      .recover(networkFailure(tag, userId))
+      .recover(networkFailure(tag, userId, correlationId))
       .map { response =>
-        if (response.status >= 200 && response.status < 300) {
-          logger.info(successText(tag, userId, s"status=${response.status} fileName=$fileName"))
-        } else {
-          val failure = ConnectorFailure(UNEXPECTED_STATUS, Some(response.status))
-          logger.warn(failureText(tag, userId, failure, s"Results file was not deleted fileName=$fileName"))
+        withMdc(userId, Some(correlationId)) {
+          if (response.status >= 200 && response.status < 300) {
+            logger.info(successText(tag, userId, s"status=${response.status} fileName=$fileName"))
+          } else {
+            val failure = ConnectorFailure(UNEXPECTED_STATUS, Some(response.status))
+            logger.warn(failureText(tag, userId, failure, s"Results file was not deleted fileName=$fileName"))
+          }
+          response
         }
-        response
       }
   }
 
-  private def toResidencyStatus(response: HttpResponse, userId: String)(implicit hc: HeaderCarrier): ResidencyStatus = {
+  private def toResidencyStatus(response: HttpResponse, userId: String, correlationId: String)(implicit
+    hc: HeaderCarrier
+  ): ResidencyStatus = withMdc(userId, Some(correlationId)) {
     val tag    = getResidencyStatusTag
     val status = Some(response.status)
 
@@ -184,18 +202,22 @@ class ResidencyStatusAPIConnector @Inject() (
     }
   }
 
-  private def networkFailure(tag: String, userId: String)(implicit
+  private def networkFailure(tag: String, userId: String, correlationId: String)(implicit
     hc: HeaderCarrier
   ): PartialFunction[Throwable, Nothing] = {
     case e: GatewayTimeoutException =>
-      val failure = ConnectorFailure(TIMEOUT, cause = Some(e))
-      logger.error(failureText(tag, userId, failure, "Request timed out"))
-      throw failure
+      withMdc(userId, Some(correlationId)) {
+        val failure = ConnectorFailure(TIMEOUT, cause = Some(e))
+        logger.error(failureText(tag, userId, failure, "Request timed out"))
+        throw failure
+      }
 
     case e: BadGatewayException =>
-      val failure = ConnectorFailure(CONNECTION_FAILURE, cause = Some(e))
-      logger.error(failureText(tag, userId, failure, "Could not connect"))
-      throw failure
+      withMdc(userId, Some(correlationId)) {
+        val failure = ConnectorFailure(CONNECTION_FAILURE, cause = Some(e))
+        logger.error(failureText(tag, userId, failure, "Could not connect"))
+        throw failure
+      }
   }
 
 }

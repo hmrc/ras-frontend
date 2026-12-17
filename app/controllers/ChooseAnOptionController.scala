@@ -27,6 +27,8 @@ import play.api.http.HttpEntity
 import play.api.mvc.*
 import services.{AuditService, FilesSessionService, ResultsDownloadAuditData, TaxYearResolver}
 import uk.gov.hmrc.http.HeaderCarrier
+import utils.LogHelper
+import utils.LogHelper.withMdc
 import uk.gov.hmrc.play.audit.DefaultAuditConnector
 import uk.gov.hmrc.play.bootstrap.auth.DefaultAuthConnector
 import uk.gov.hmrc.play.bootstrap.frontend.controller.FrontendController
@@ -270,7 +272,10 @@ class ChooseAnOptionController @Inject() (
   private def getFile(fileName: String, userId: String, downloadFileName: String)(implicit
     request: Request[?],
     hc: HeaderCarrier
-  ): Future[Result] =
+  ): Future[Result] = {
+    implicit val hcWithCorrelationId: HeaderCarrier = LogHelper.ensureCorrelationId(hc)
+    val correlationId                               = LogHelper.getOrCreateCorrelationId
+
     resultsFileConnector
       .getFile(fileName, userId)
       .map { response =>
@@ -280,9 +285,11 @@ class ChooseAnOptionController @Inject() (
             futDone.onComplete {
               case Success(_) =>
                 auditDownload(ResultsDownloadAuditData.success(userId, fileName))
-                logger.info(
-                  s"[ChooseAnOptionController][getFile] Download complete, deleting results file userId=$userId fileName=$fileName"
-                )
+                withMdc(userId, Some(correlationId)) {
+                  logger.info(
+                    s"[ChooseAnOptionController][getFile] Download complete, deleting results file userId=$userId fileName=$fileName"
+                  )
+                }
                 resultsFileConnector.deleteFile(fileName, userId)
 
               case Failure(f) =>
@@ -290,10 +297,12 @@ class ChooseAnOptionController @Inject() (
                   ResultsDownloadAuditData
                     .failure(userId, fileName, ConnectorFailure(FailureReason.DOWNLOAD_INCOMPLETE, Some(OK)))
                 )
-                logger.warn(
-                  s"[ChooseAnOptionController][getFile] Download did not complete, file not deleted " +
-                    s"exception=${f.getClass.getSimpleName} userId=$userId fileName=$fileName"
-                )
+                withMdc(userId, Some(correlationId)) {
+                  logger.warn(
+                    s"[ChooseAnOptionController][getFile] Download did not complete, file not deleted " +
+                      s"exception=${f.getClass.getSimpleName} userId=$userId fileName=$fileName"
+                  )
+                }
             }
           )
 
@@ -311,12 +320,15 @@ class ChooseAnOptionController @Inject() (
           auditDownload(
             ResultsDownloadAuditData.failure(userId, fileName, ConnectorFailure(FailureReason.INTERNAL_SERVER_ERROR))
           )
-          logger.error(
-            s"[ChooseAnOptionController][getFile] Unexpected exception=${e.getClass.getSimpleName} userId=$userId fileName=$fileName",
-            e
-          )
+          withMdc(userId, Some(correlationId)) {
+            logger.error(
+              s"[ChooseAnOptionController][getFile] Unexpected exception=${e.getClass.getSimpleName} userId=$userId fileName=$fileName",
+              e
+            )
+          }
           Redirect(routes.ErrorController.renderGlobalErrorPage)
       }
+  }
 
   private def auditDownload(auditData: Map[String, String])(implicit request: Request[?], hc: HeaderCarrier): Unit =
     audit(auditType = "ReliefAtSourceResultsDownload", path = request.path, auditData = auditData)
